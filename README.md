@@ -40,7 +40,7 @@ ClawWatch is a web-based log viewer that aggregates and displays logs from an [N
 ## Quick Start
 
 ```bash
-git clone https://github.com/<your-org>/clawwatch.git
+git clone https://github.com/rp-tn/clawwatch.git
 cd clawwatch
 
 # (Optional) configure — see Configuration section below
