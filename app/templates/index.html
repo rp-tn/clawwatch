@@ -1,0 +1,708 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ClawWatch - Real-time Claw System Monitor</title>
+    <script src="{{ url_for('static', filename='socket.io.min.js') }}"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { 
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
+            background: #0a0a0a; 
+            color: #e0e0e0; 
+            line-height: 1.6; 
+        }
+        .container { 
+            max-width: 1400px; 
+            margin: 0 auto; 
+            padding: 15px; 
+        }
+        header { 
+            text-align: center; 
+            padding: 12px 0; 
+            border-bottom: 1px solid #333; 
+            margin-bottom: 15px; 
+        }
+        h1 { 
+            font-size: 2rem; 
+            background: linear-gradient(to right, #00ff88, #00cc66); 
+            -webkit-background-clip: text; 
+            -webkit-text-fill-color: transparent; 
+        }
+        .stats { 
+            display: flex; 
+            justify-content: space-around; 
+            background: #1a1a1a; 
+            padding: 10px; 
+            border-radius: 8px; 
+            margin-bottom: 15px; 
+            flex-wrap: wrap; 
+            gap: 10px; 
+        }
+        .stat-item { 
+            text-align: center; 
+            flex: 1; 
+            min-width: 100px; 
+        }
+        .stat-value { 
+            font-size: 1.6rem; 
+            font-weight: bold; 
+            color: #00ff88; 
+        }
+        .stat-value.has-errors { color: #ff4444; }
+        .stat-label { 
+            font-size: 0.85rem; 
+            opacity: 0.8; 
+            text-transform: uppercase; 
+            letter-spacing: 0.5px; 
+        }
+        .logs-container { 
+            background: #1a1a1a; 
+            border-radius: 8px; 
+            overflow: hidden; 
+            border: 1px solid #333; 
+        }
+        .logs-header { 
+            background: #2a2a2a; 
+            padding: 12px 16px; 
+            border-bottom: 1px solid #333; 
+            display: flex; 
+            justify-content: space-between; 
+            align-items: center; 
+            flex-wrap: wrap; 
+            gap: 8px; 
+        }
+        .logs-header h2 { 
+            margin: 0; 
+            font-size: 1.3rem; 
+            color: #00cc66; 
+        }
+        .controls { 
+            display: flex; 
+            gap: 8px; 
+            flex-wrap: wrap; 
+            align-items: center;
+        }
+        .btn { 
+            background: #006633; 
+            color: white; 
+            border: none; 
+            padding: 7px 14px; 
+            border-radius: 4px; 
+            cursor: pointer; 
+            font-size: 0.85rem; 
+            transition: background 0.2s; 
+            white-space: nowrap;
+        }
+        .btn:hover { background: #008844; }
+        .btn.active { background: #009955; }
+        .btn.danger { background: #663300; }
+        .btn.danger:hover { background: #884400; }
+        .filter-select, .filter-input { 
+            background: #333; 
+            color: #fff; 
+            border: 1px solid #555; 
+            padding: 7px 10px; 
+            border-radius: 4px; 
+            font-size: 0.85rem; 
+        }
+        .filter-input { 
+            min-width: 180px; 
+        }
+        .filter-input::placeholder { color: #888; }
+        .table-wrap {
+            overflow-x: auto;
+            max-height: 75vh;
+            overflow-y: auto;
+        }
+        .logs-table { 
+            width: 100%; 
+            border-collapse: collapse; 
+        }
+        .logs-table th, 
+        .logs-table td { 
+            padding: 8px 12px; 
+            text-align: left; 
+            border-bottom: 1px solid #2a2a2a; 
+        }
+        .logs-table th { 
+            background: #2a2a2a; 
+            font-weight: 600; 
+            text-transform: uppercase; 
+            font-size: 0.8rem; 
+            letter-spacing: 0.5px; 
+            color: #aaa; 
+            position: sticky;
+            top: 0;
+            z-index: 1;
+        }
+        .logs-table th.sortable { 
+            cursor: pointer; 
+            user-select: none; 
+        }
+        .logs-table th.sortable:hover { color: #00ff88; }
+        .logs-table th .sort-arrow { 
+            margin-left: 4px; 
+            font-size: 0.7rem; 
+        }
+        .logs-table tbody tr:hover { background: #222; }
+        .logs-table tbody tr.level-ERROR,
+        .logs-table tbody tr.level-CRITICAL { 
+            background: rgba(255, 50, 50, 0.08); 
+        }
+        .logs-table tbody tr.level-WARNING { 
+            background: rgba(255, 170, 0, 0.05); 
+        }
+        td.level-badge { font-weight: 700; font-size: 0.8rem; }
+        .level-INFO .level-badge { color: #00ff88; }
+        .level-WARNING .level-badge { color: #ffaa00; }
+        .level-ERROR .level-badge { color: #ff4444; }
+        .level-CRITICAL .level-badge { color: #ff0066; }
+        .timestamp { 
+            font-family: 'Courier New', monospace; 
+            font-size: 0.82rem; 
+            opacity: 0.85;
+            white-space: nowrap; 
+        }
+        .message { 
+            word-break: break-word; 
+            font-size: 0.88rem;
+            font-family: 'Courier New', monospace;
+        }
+        .source { font-size: 0.82rem; opacity: 0.9; }
+        .status-bar {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .status-indicator { 
+            display: inline-block; 
+            width: 10px; 
+            height: 10px; 
+            border-radius: 50%; 
+            background: #444; 
+        }
+        .status-indicator.connected { 
+            background: #00ff88; 
+            animation: pulse 2s infinite; 
+        }
+        @keyframes pulse { 
+            0% { opacity: 0.6; } 
+            50% { opacity: 1; } 
+            100% { opacity: 0.6; } 
+        }
+        .no-logs { 
+            text-align: center; 
+            padding: 40px; 
+            color: #777; 
+            font-style: italic; 
+        }
+        .match-highlight { background: #664400; border-radius: 2px; }
+        .group-key-highlight { background: #2a4466; border-radius: 2px; padding: 0 2px; }
+        .summary-key { color: #66aaff; font-weight: bold; font-size: 0.85rem; margin-right: 6px; }
+        .summary-grouplen { display: flex; align-items: center; gap: 6px; }
+        .summary-grouplen label { color: #888; font-size: 0.8rem; white-space: nowrap; }
+        .summary-grouplen input { width: 50px; background: #333; color: #fff; border: 1px solid #555; border-radius: 3px; padding: 3px 6px; font-size: 0.8rem; text-align: center; }
+        /* Error Summary Panel */
+        .summary-panel {
+            background: #1a1a1a;
+            border: 1px solid #333;
+            border-radius: 8px;
+            margin-bottom: 15px;
+            overflow: hidden;
+            display: none;
+        }
+        .summary-panel.visible { display: block; }
+        .summary-header {
+            background: #2a2a2a;
+            padding: 10px 16px;
+            cursor: pointer;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid #333;
+        }
+        .summary-header h3 { color: #ff6666; font-size: 1.1rem; margin: 0; }
+        .summary-body { padding: 12px 16px; max-height: 50vh; overflow-y: auto; }
+        .summary-group {
+            background: #222;
+            border-left: 3px solid #ff4444;
+            padding: 8px 12px;
+            margin-bottom: 8px;
+            border-radius: 0 4px 4px 0;
+        }
+        .summary-group.warn { border-left-color: #ffaa00; }
+        .summary-group-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 4px;
+        }
+        .summary-count {
+            background: #ff444433;
+            color: #ff6666;
+            padding: 2px 8px;
+            border-radius: 10px;
+            font-size: 0.8rem;
+            font-weight: bold;
+        }
+        .summary-group.warn .summary-count { background: #ffaa0033; color: #ffaa00; }
+        .summary-msg {
+            font-family: 'Courier New', monospace;
+            font-size: 0.82rem;
+            color: #ccc;
+            word-break: break-word;
+        }
+        .summary-time { font-size: 0.75rem; color: #888; margin-top: 3px; }
+        /* Export dropdown */
+        .dropdown { position: relative; display: inline-block; }
+        .dropdown-content {
+            display: none;
+            position: absolute;
+            right: 0;
+            background: #333;
+            border: 1px solid #555;
+            border-radius: 4px;
+            z-index: 10;
+            min-width: 120px;
+        }
+        .dropdown-content.show { display: block; }
+        .dropdown-content a {
+            color: #e0e0e0;
+            padding: 8px 14px;
+            text-decoration: none;
+            display: block;
+            font-size: 0.85rem;
+            cursor: pointer;
+        }
+        .dropdown-content a:hover { background: #444; }
+        @media (max-width: 768px) {
+            .container { padding: 8px; }
+            h1 { font-size: 1.6rem; }
+            .filter-input { min-width: 120px; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>ClawWatch</h1>
+            <p>Real-time Claw System Monitor</p>
+        </header>
+
+        <div class="stats">
+            <div class="stat-item">
+                <div class="stat-value" id="totalLogs">0</div>
+                <div class="stat-label">Showing</div>
+            </div>
+            <div class="stat-item">
+                <div class="stat-value" id="errorCount">0</div>
+                <div class="stat-label">Errors</div>
+            </div>
+            <div class="stat-item">
+                <div class="stat-value" id="warningCount">0</div>
+                <div class="stat-label">Warnings</div>
+            </div>
+            <div class="stat-item">
+                <div class="stat-value" id="errorRate">0%</div>
+                <div class="stat-label">Error Rate</div>
+            </div>
+        </div>
+
+        <!-- Error Summary Panel -->
+        <div class="summary-panel" id="summaryPanel">
+            <div class="summary-header" id="summaryToggle">
+                <h3>Error &amp; Warning Summary</h3>
+                <div style="display:flex;align-items:center;gap:12px">
+                    <div class="summary-grouplen" onclick="event.stopPropagation()">
+                        <label for="groupLen">Group chars:</label>
+                        <input type="number" id="groupLen" value="50" min="10" max="200">
+                    </div>
+                    <span style="color:#888; font-size:0.85rem" id="summaryCollapseHint">click to collapse</span>
+                </div>
+            </div>
+            <div class="summary-body" id="summaryBody"></div>
+        </div>
+
+        <div class="logs-container">
+            <div class="logs-header">
+                <div class="status-bar">
+                    <div class="status-indicator" id="statusIndicator" title="Connection Status"></div>
+                    <span id="connectionStatus" style="font-size:0.85rem">Disconnected</span>
+                </div>
+                <div class="controls">
+                    <input type="text" class="filter-input" id="messageFilter" placeholder="Filter messages...">
+                    <select class="filter-select" id="levelFilter">
+                        <option value="all">All Levels</option>
+                        <option value="CRITICAL">CRITICAL</option>
+                        <option value="ERROR">ERROR</option>
+                        <option value="WARNING">WARNING</option>
+                        <option value="INFO">INFO</option>
+                        <option value="DEBUG">DEBUG</option>
+                    </select>
+                    <select class="filter-select" id="sourceFilter">
+                        <option value="all">All Sources</option>
+                        <option value="openshell">OpenShell</option>
+                        <option value="openclaw">OpenClaw</option>
+                        <option value="k3s">K3s</option>
+                        <option value="k8s">Kubernetes</option>
+                        <option value="etcd">etcd</option>
+                        <option value="nemoclaw">NemoClaw</option>
+                        <option value="kube-system/coredns">CoreDNS</option>
+                        <option value="kube-system/metrics-server">Metrics Server</option>
+                        <option value="agent-sandbox-system/agent-sandbox-controller">Agent Sandbox</option>
+                        <option value="openshell/agent">OS Agent</option>
+                    </select>
+                    <select class="filter-select" id="logCount" title="Number of log entries to fetch">
+                        <option value="100">100</option>
+                        <option value="250">250</option>
+                        <option value="500" selected>500</option>
+                        <option value="1000">1000</option>
+                        <option value="2000">2000</option>
+                    </select>
+                    <button class="btn danger" id="clearBtn" title="Re-fetch logs from container">Refresh Logs</button>
+                    <button class="btn" id="summaryBtn" title="Show error/warning summary">Summary</button>
+                    <div class="dropdown">
+                        <button class="btn" id="exportBtn">Export &#9662;</button>
+                        <div class="dropdown-content" id="exportMenu">
+                            <a id="exportCsv">Export CSV</a>
+                            <a id="exportJson">Export JSON</a>
+                            <a id="exportTxt">Export Text</a>
+                        </div>
+                    </div>
+                    <button class="btn active" id="pauseBtn">Pause</button>
+                </div>
+            </div>
+
+            <div class="table-wrap">
+                <table class="logs-table">
+                    <thead>
+                        <tr>
+                            <th class="sortable" id="sortTime">Time <span class="sort-arrow">&#9660;</span></th>
+                            <th>Level</th>
+                            <th>Source</th>
+                            <th>Message</th>
+                        </tr>
+                    </thead>
+                    <tbody id="logsBody"></tbody>
+                </table>
+            </div>
+
+            <div class="no-logs" id="noLogsMsg">Waiting for logs...</div>
+        </div>
+    </div>
+
+    <script>
+        if (typeof io === 'undefined') {
+            document.getElementById('connectionStatus').textContent = 'Error: socket.io not loaded';
+            document.getElementById('connectionStatus').style.color = '#ff4444';
+            throw new Error('socket.io client library failed to load');
+        }
+
+        const socket = io({ transports: ['polling', 'websocket'] });
+        let isPaused = false;
+        let logs = [];
+        let sortNewestFirst = true;
+        let summaryCollapsed = false;
+
+        const statusIndicator = document.getElementById('statusIndicator');
+        const connectionStatus = document.getElementById('connectionStatus');
+        const logsBody = document.getElementById('logsBody');
+        const noLogsMsg = document.getElementById('noLogsMsg');
+        const levelFilter = document.getElementById('levelFilter');
+        const sourceFilter = document.getElementById('sourceFilter');
+        const messageFilter = document.getElementById('messageFilter');
+        const logCount = document.getElementById('logCount');
+        const clearBtn = document.getElementById('clearBtn');
+        const pauseBtn = document.getElementById('pauseBtn');
+        const summaryBtn = document.getElementById('summaryBtn');
+        const summaryPanel = document.getElementById('summaryPanel');
+        const summaryBody = document.getElementById('summaryBody');
+        const summaryToggle = document.getElementById('summaryToggle');
+        const exportBtn = document.getElementById('exportBtn');
+        const exportMenu = document.getElementById('exportMenu');
+        const sortTimeBtn = document.getElementById('sortTime');
+        const totalLogsEl = document.getElementById('totalLogs');
+        const errorCountEl = document.getElementById('errorCount');
+        const warningCountEl = document.getElementById('warningCount');
+        const errorRateEl = document.getElementById('errorRate');
+
+        // --- Socket Events ---
+        socket.on('connect', () => {
+            statusIndicator.classList.add('connected');
+            connectionStatus.textContent = 'Connected';
+            connectionStatus.style.color = '#00ff88';
+            socket.emit('request_logs');
+        });
+
+        socket.on('connect_error', (err) => {
+            connectionStatus.textContent = 'Error: ' + err.message;
+            connectionStatus.style.color = '#ff4444';
+        });
+
+        socket.on('disconnect', (reason) => {
+            statusIndicator.classList.remove('connected');
+            connectionStatus.textContent = 'Disconnected: ' + reason;
+            connectionStatus.style.color = '#ff4444';
+        });
+
+        socket.on('logs', (data) => {
+            logs = data;
+            clearBtn.textContent = 'Refresh Logs';
+            clearBtn.disabled = false;
+            if (!isPaused) renderLogs();
+            updateStats();
+            if (summaryPanel.classList.contains('visible')) buildSummary();
+        });
+
+        socket.on('new_log', (log) => {
+            logs.unshift(log);
+            if (!isPaused) renderLogs();
+            updateStats();
+            if (summaryPanel.classList.contains('visible')) buildSummary();
+        });
+
+        // --- Controls ---
+        levelFilter.addEventListener('change', renderLogs);
+        sourceFilter.addEventListener('change', renderLogs);
+
+        let filterTimeout;
+        messageFilter.addEventListener('input', () => {
+            clearTimeout(filterTimeout);
+            filterTimeout = setTimeout(renderLogs, 150);
+        });
+
+        clearBtn.addEventListener('click', () => {
+            clearBtn.textContent = 'Loading...';
+            clearBtn.disabled = true;
+            const count = parseInt(logCount.value) || 500;
+            socket.emit('clear_logs', { count: count });
+        });
+
+        pauseBtn.addEventListener('click', () => {
+            isPaused = !isPaused;
+            pauseBtn.textContent = isPaused ? 'Resume' : 'Pause';
+            pauseBtn.classList.toggle('active', !isPaused);
+            if (!isPaused) renderLogs();
+        });
+
+        sortTimeBtn.addEventListener('click', () => {
+            sortNewestFirst = !sortNewestFirst;
+            sortTimeBtn.querySelector('.sort-arrow').innerHTML = sortNewestFirst ? '&#9660;' : '&#9650;';
+            renderLogs();
+        });
+
+        // --- Summary ---
+        summaryBtn.addEventListener('click', () => {
+            const vis = summaryPanel.classList.toggle('visible');
+            if (vis) buildSummary();
+        });
+
+        summaryToggle.addEventListener('click', () => {
+            summaryCollapsed = !summaryCollapsed;
+            summaryBody.style.display = summaryCollapsed ? 'none' : 'block';
+            document.getElementById('summaryCollapseHint').textContent = summaryCollapsed ? 'click to expand' : 'click to collapse';
+        });
+
+// Code prefix pattern: letter + 4 digits at start of message
+        const codePrefixRe = /^([A-Za-z]\d{4})\b/;
+
+        function getGroupKey(msg) {
+            const m = msg.match(codePrefixRe);
+            if (m) return { key: m[1], label: m[1], isCode: true };
+            const len = parseInt(document.getElementById('groupLen').value) || 50;
+            const slice = msg.substring(0, len);
+            return { key: slice, label: slice, isCode: false };
+        }
+
+        function buildSummary() {
+            const issues = logs.filter(l => l.level === 'ERROR' || l.level === 'CRITICAL' || l.level === 'WARNING');
+            if (issues.length === 0) {
+                summaryBody.innerHTML = '<p style="color:#888;padding:10px">No errors or warnings found.</p>';
+                return;
+            }
+            const groups = {};
+            issues.forEach(log => {
+                const gk = getGroupKey(log.message);
+                const fullKey = log.level + ':' + gk.key;
+                if (!groups[fullKey]) {
+                    groups[fullKey] = { level: log.level, label: gk.label, isCode: gk.isCode, message: log.message, count: 0, first: log.timestamp, last: log.timestamp, source: log.source };
+                }
+                groups[fullKey].count++;
+                if (log.timestamp < groups[fullKey].first) groups[fullKey].first = log.timestamp;
+                if (log.timestamp > groups[fullKey].last) groups[fullKey].last = log.timestamp;
+            });
+            const sorted = Object.values(groups).sort((a, b) => b.count - a.count);
+            const html = sorted.map(g => {
+                const cls = (g.level === 'WARNING') ? 'summary-group warn' : 'summary-group';
+                const lastTs = toLocalTime(g.last);
+                const firstTs = toLocalTime(g.first);
+                const timeRange = g.count > 1 ? (firstTs + ' \u2014 ' + lastTs) : lastTs;
+                const keyTag = '<span class="summary-key">' + escapeHtml(g.label) + '</span>';
+                const msgDisplay = g.isCode
+                    ? escapeHtml(g.message.substring(g.label.length).substring(0, 300))
+                    : escapeHtml(g.message.substring(0, 300));
+                return '<div class="' + cls + '">' 
+                    + '<div class="summary-group-header">'
+                    + '<span style="font-weight:600;color:' + (g.level === 'WARNING' ? '#ffaa00' : '#ff6666') + '">' + g.level + ' [' + escapeHtml(g.source) + ']</span>'
+                    + '<span class="summary-count">' + g.count + 'x</span>'
+                    + '</div>'
+                    + '<div class="summary-msg">' + keyTag + msgDisplay + (g.message.length > 300 ? '...' : '') + '</div>'
+                    + '<div class="summary-time">' + timeRange + '</div>'
+                    + '</div>';
+            }).join('');
+            summaryBody.innerHTML = html;
+        }
+
+        document.getElementById('groupLen').addEventListener('change', () => {
+            if (summaryPanel.classList.contains('visible')) buildSummary();
+        });
+
+        // --- Export ---
+        exportBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            exportMenu.classList.toggle('show');
+        });
+        document.addEventListener('click', () => exportMenu.classList.remove('show'));
+
+        function getFilteredLogs() {
+            const levelVal = levelFilter.value;
+            const sourceVal = sourceFilter.value;
+            const msgVal = messageFilter.value.trim().toLowerCase();
+            return logs.filter(log => {
+                if (levelVal !== 'all' && log.level !== levelVal) return false;
+                if (sourceVal !== 'all' && log.source !== sourceVal && !log.source.includes(sourceVal)) return false;
+                if (msgVal && !log.message.toLowerCase().includes(msgVal)) return false;
+                return true;
+            });
+        }
+
+        function downloadFile(content, filename, mime) {
+            const blob = new Blob([content], { type: mime });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = filename;
+            a.click();
+            URL.revokeObjectURL(a.href);
+        }
+
+        document.getElementById('exportCsv').addEventListener('click', () => {
+            const data = getFilteredLogs();
+            const header = 'Timestamp,Level,Source,Message';
+            const rows = data.map(l => {
+                const ts = toLocalTime(l.timestamp);
+                const msg = '"' + l.message.replace(/"/g, '""') + '"';
+                return ts + ',' + l.level + ',' + l.source + ',' + msg;
+            });
+            downloadFile(header + '\n' + rows.join('\n'), 'clawwatch_logs.csv', 'text/csv');
+        });
+
+        document.getElementById('exportJson').addEventListener('click', () => {
+            const data = getFilteredLogs();
+            downloadFile(JSON.stringify(data, null, 2), 'clawwatch_logs.json', 'application/json');
+        });
+
+        document.getElementById('exportTxt').addEventListener('click', () => {
+            const data = getFilteredLogs();
+            const lines = data.map(l => toLocalTime(l.timestamp) + ' [' + l.level + '] [' + l.source + '] ' + l.message);
+            downloadFile(lines.join('\n'), 'clawwatch_logs.txt', 'text/plain');
+        });
+
+        // --- Render ---
+        function escapeHtml(str) {
+            const d = document.createElement('div');
+            d.textContent = str;
+            return d.innerHTML;
+        }
+
+        function highlightMatch(text, query) {
+            if (!query) return escapeHtml(text);
+            const escaped = escapeHtml(text);
+            const qEsc = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            return escaped.replace(new RegExp('(' + qEsc + ')', 'gi'),
+                '<span class="match-highlight">$1</span>');
+        }
+
+        function formatMessageWithGroupKey(msg) {
+            const m = msg.match(codePrefixRe);
+            if (m) {
+                return '<span class="group-key-highlight">' + escapeHtml(m[1]) + '</span>' + escapeHtml(msg.substring(m[1].length));
+            }
+            const len = parseInt(document.getElementById('groupLen').value) || 50;
+            const keyPart = msg.substring(0, len);
+            const rest = msg.substring(len);
+            return '<span class="group-key-highlight">' + escapeHtml(keyPart) + '</span>' + escapeHtml(rest);
+        }
+
+        function toLocalTime(ts) {
+            if (!ts) return '—';
+            const raw = ts.endsWith('Z') ? ts : ts + 'Z';
+            return new Date(raw).toLocaleString(undefined, {
+                month:'short', day:'numeric', hour:'2-digit', minute:'2-digit', second:'2-digit'
+            });
+        }
+
+        function renderLogs() {
+            const levelVal = levelFilter.value;
+            const sourceVal = sourceFilter.value;
+            const msgVal = messageFilter.value.trim().toLowerCase();
+
+            let filtered = logs.filter(log => {
+                if (levelVal !== 'all' && log.level !== levelVal) return false;
+                if (sourceVal !== 'all' && log.source !== sourceVal && !log.source.includes(sourceVal)) return false;
+                if (msgVal && !log.message.toLowerCase().includes(msgVal)) return false;
+                return true;
+            });
+
+            // Sort
+            filtered.sort((a, b) => {
+                const ta = a.timestamp || '';
+                const tb = b.timestamp || '';
+                return sortNewestFirst ? (tb < ta ? -1 : tb > ta ? 1 : 0)
+                                       : (ta < tb ? -1 : ta > tb ? 1 : 0);
+            });
+
+            if (filtered.length === 0) {
+                logsBody.innerHTML = '';
+                noLogsMsg.textContent = logs.length === 0 ? 'Waiting for logs...' : 'No logs match the current filters';
+                noLogsMsg.style.display = 'block';
+                return;
+            }
+            noLogsMsg.style.display = 'none';
+
+            const rows = filtered.map(log => {
+                const time = toLocalTime(log.timestamp);
+                const filterQ = messageFilter.value.trim();
+                let msg;
+                if (filterQ) {
+                    msg = highlightMatch(log.message, filterQ);
+                } else {
+                    msg = formatMessageWithGroupKey(log.message);
+                }
+                return '<tr class="level-' + log.level + '">'
+                    + '<td class="timestamp">' + time + '</td>'
+                    + '<td class="level-badge">' + log.level + '</td>'
+                    + '<td class="source">' + escapeHtml(log.source) + '</td>'
+                    + '<td class="message">' + msg + '</td>'
+                    + '</tr>';
+            });
+            logsBody.innerHTML = rows.join('');
+        }
+
+        function updateStats() {
+            const total = logs.length;
+            const errors = logs.filter(l => l.level === 'ERROR' || l.level === 'CRITICAL').length;
+            const warnings = logs.filter(l => l.level === 'WARNING').length;
+            const rate = total > 0 ? Math.round((errors / total) * 100) : 0;
+
+            totalLogsEl.textContent = total;
+            errorCountEl.textContent = errors;
+            errorCountEl.className = 'stat-value' + (errors > 0 ? ' has-errors' : '');
+            warningCountEl.textContent = warnings;
+            warningCountEl.style.color = warnings > 0 ? '#ffaa00' : '#00ff88';
+            errorRateEl.textContent = rate + '%';
+        }
+    </script>
+</body>
+</html>
